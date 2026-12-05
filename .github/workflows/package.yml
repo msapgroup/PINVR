@@ -1,0 +1,43 @@
+name: Build PiNVR source ZIP
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pinvr-source-zip
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package exact checked-out commit
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os, zipfile, subprocess
+          sha=subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
+          base=Path('PiNVR')
+          out=Path('PiNVR-Source.zip')
+          files=subprocess.check_output(['git','ls-files','-z']).decode().split('\0')
+          with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=7) as z:
+              for file in files:
+                  if file and Path(file).is_file():
+                      z.write(file, str(base/file))
+              z.writestr('PiNVR/BUILD_COMMIT.txt',sha+'\n')
+          print('Created',out,'for commit',sha,'bytes',out.stat().st_size)
+          with zipfile.ZipFile(out) as z:
+              assert z.testzip() is None
+          PY
+      - name: Upload PiNVR ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: PiNVR-Source-ZIP
+          path: PiNVR-Source.zip
+          retention-days: 30
+          if-no-files-found: error
