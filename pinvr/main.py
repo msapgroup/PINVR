@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -46,10 +47,27 @@ LOGIN_LOCK = threading.RLock()
 LOGIN_WINDOW_SECONDS = 600
 LOGIN_MAX_FAILURES = 8
 LAST_CLEANUP = {"ok": None, "removed": 0, "bytes_freed": 0, "last_run": None}
+LOG = logging.getLogger('pinvr')
 RECORDER_FAILURES = {}
+RECORDER_RETRY_AT = {}
 RECORDER_STARTED = {}
 RECORDER_HEALTH = {}
 RECORDER_GRACE_SECONDS = 480
+
+
+def recorder_retry_delay(failures):
+    """Cap restart frequency when a camera is offline or rejects RTSP auth."""
+    return min(300, 15 * 2 ** min(max(failures - 1, 0), 5))
+
+
+def recorder_failed(cid, reason):
+    failures = RECORDER_FAILURES.get(cid, 0) + 1
+    RECORDER_FAILURES[cid] = failures
+    delay = recorder_retry_delay(failures)
+    RECORDER_RETRY_AT[cid] = time.monotonic() + delay
+    LOG.warning('Recorder %s %s; retry in %s seconds (failure %s)', cid, reason, delay, failures)
+    return failures
+
 
 
 def check_login_limit(client, username):
@@ -188,7 +206,14 @@ def init_db():
         db.execute('CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT, expires INTEGER NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS clips (id INTEGER PRIMARY KEY, camera_id INTEGER, filename TEXT UNIQUE NOT NULL, started_at INTEGER NOT NULL, bytes INTEGER DEFAULT 0)')
         if not db.execute('SELECT 1 FROM users').fetchone():
-            db.execute('INSERT INTO users(name,hash,must_change,role) VALUES (?,?,1,?)', ('Admin', password_hash('raspberry'),'admin'))
+            db.execute('INSERT INTO users(name,hash,must_change,role) VALUES (?,?,1,?)', ('Admin', password_hash((DATA / '.initial-admin-password').read_text().strip() if (DATA / '.initial-admin-password').exists() else 'raspberry'),'admin'))
+
+    DB.chmod(0o600)
+    # The installer generates a one-time password; remove plaintext only after
+    # the transaction has committed. Existing installations keep their logins.
+    initial_password_file = DATA / '.initial-admin-password'
+    if initial_password_file.exists():
+        initial_password_file.unlink()
 
 
 def password_hash(password):
@@ -393,6 +418,7 @@ def stop_recorder(cid):
     p=PROCS.pop(cid,None)
     RECORDER_STARTED.pop(cid,None)
     RECORDER_HEALTH.pop(cid,None)
+    RECORDER_RETRY_AT.pop(cid, None)
     if p and p.poll() is None:
         p.terminate()
         try: p.wait(timeout=4)
@@ -413,14 +439,15 @@ def reconcile():
                 p=PROCS.get(cam['id'])
                 if not p or p.poll() is not None:
                     if p:
+                        code = p.poll()
                         PROCS.pop(cam['id'], None)
-                        failures = RECORDER_FAILURES.get(cam['id'], 0) + 1
-                        RECORDER_FAILURES[cam['id']] = failures
+                        failures = recorder_failed(cam['id'], f'exited (status {code})')
                         if failures >= 3 and failures % 20 == 3:
                             alert_destinations('recording', cam['name'])
-                    started = run_recorder(cam)
-                    if not started:
-                        RECORDER_FAILURES[cam['id']] = RECORDER_FAILURES.get(cam['id'], 0) + 1
+                    if time.monotonic() < RECORDER_RETRY_AT.get(cam['id'], 0):
+                        continue
+                    if not run_recorder(cam):
+                        recorder_failed(cam['id'], 'failed to start')
                 else:
                     start=RECORDER_STARTED.get(cam['id'])
                     if start is None:
@@ -432,11 +459,9 @@ def reconcile():
                     elif time.time()-start >= RECORDER_GRACE_SECONDS:
                         RECORDER_HEALTH[cam['id']]='stalled'
                         stop_recorder(cam['id'])
-                        failures=RECORDER_FAILURES.get(cam['id'],0)+1
-                        RECORDER_FAILURES[cam['id']]=failures
+                        failures=recorder_failed(cam['id'], 'stalled')
                         if failures==1 or failures%10==0:
                             alert_destinations('recording',cam['name'])
-                        run_recorder(cam)
                     else:
                         RECORDER_HEALTH[cam['id']]='starting'
         for cid in list(PROCS):
@@ -458,8 +483,9 @@ def recording_worker():
             if any_recording and not is_recording_mounted() and time.monotonic()-last_storage_warning > 3600:
                 last_storage_warning=time.monotonic()
                 alert_destinations('storage')
-        except Exception:
-            pass
+        except Exception as exc:
+            # Do not include exception arguments: they can contain RTSP credentials.
+            LOG.error('Recording supervisor error: %s', type(exc).__name__)
 
 
 @asynccontextmanager
