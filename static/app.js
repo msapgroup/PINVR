@@ -23,7 +23,7 @@ $('#settingsTheme').addEventListener('change',e=>chooseTheme(e.target.value));
 $$('[data-theme-choice]').forEach(btn=>btn.addEventListener('click',()=>chooseTheme(btn.dataset.themeChoice)));
 
 const phoneLayout=()=>window.matchMedia('(max-width:680px)').matches;
-let cameras=[],selected=null,layout=phoneLayout()?4:12,cameraPage=0,group='all',focused=false,user=null,changing=false,liveRelay=false;let peers=[];let talkPeer=null,talkStream=null,talkAttempt=0,talkHeld=false,talkCameraId=null,listenEnabled=false,listenCameraId=null;
+let cameras=[],selected=null,layout=phoneLayout()?4:12,cameraPage=0,group='all',focused=false,user=null,changing=false,liveRelay=false;let peers=[],liveEpoch=0;let talkPeer=null,talkStream=null,talkAttempt=0,talkHeld=false,talkCameraId=null,listenEnabled=false,listenCameraId=null;
 const escapeHTML=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(opts.headers||{})},...opts});let body=await r.json().catch(()=>({}));if(!r.ok)throw Error(body.detail||`HTTP ${r.status}`);return body;}
 let toastTimer;function toast(s){$('#toast').textContent=s;$('#toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').style.display='none',3500)}
@@ -132,11 +132,14 @@ $('#testMotion').onclick=async()=>{const cid=$('#cameraId').value;if(!cid){toast
 $('#eventKeyButton').onclick=async()=>{const cid=$('#cameraId').value;if(!cid){toast('Save the camera first');return}if(!confirm('Generate a new motion webhook key? Any old key will stop working.'))return;try{const r=await api('/api/cameras/'+cid+'/motion-token',{method:'POST'});prompt('Save this secret somewhere secure. It is shown once. Send it in X-PiNVR-Event-Key to POST /api/events/motion/'+cid,r.token);}catch(e){toast(e.message)}};
 $('#clipList').onclick=e=>{const b=e.target.closest('[data-clip]');if(!b)return;const url='/api/clips/'+b.dataset.clip;if(b.dataset.clip.endsWith('.mkv')){toast('MKV is a download format; open it in VLC or another compatible player.');window.open(url,'_blank','noopener');return}$('#player').src=url;$('#emptyPlayback').hidden=true;$('#player').play().catch(()=>{})};$('#reloadClips').onclick=loadClips;$('#clipCamera').onchange=()=>{loadClips();loadSnapshots()};$('#openRecordings').onclick=$('#footerPlayback').onclick=()=>showPage('playback');
 
-function closePeers(){peers.forEach(p=>{try{p.close()}catch(e){}});peers=[];}
+function closePeers(){liveEpoch++;peers.forEach(p=>{try{p.close()}catch(e){}});peers=[];}
 async function startLiveFeeds(){
  closePeers();
+ if(typeof RTCPeerConnection==='undefined')return;
+ const epoch=liveEpoch;
  const items=Array.from(document.querySelectorAll('#cameraGrid video[data-feed]')).slice(0,focused?1:4);
  for(const video of items){
+   if(epoch!==liveEpoch||!video.isConnected||!$('#page-live').classList.contains('active'))break;
    const cid=Number(video.dataset.feed);const pc=new RTCPeerConnection({iceServers:[]});peers.push(pc);
    pc.addTransceiver('video',{direction:'recvonly'});
    const playAudio=listenEnabled&&focused&&cid===selected;
@@ -145,10 +148,12 @@ async function startLiveFeeds(){
    pc.ontrack=e=>{const stream=video.srcObject instanceof MediaStream?video.srcObject:new MediaStream();if(!stream.getTracks().some(t=>t.id===e.track.id))stream.addTrack(e.track);video.srcObject=stream;video.play().catch(()=>{if(playAudio)toast('Tap Listen again to allow audio playback.');});};
    try{
      await pc.setLocalDescription(await pc.createOffer());
+     if(epoch!==liveEpoch||!video.isConnected){pc.close();break;}
      if(pc.iceGatheringState!=='complete') await new Promise(resolve=>{const timer=setTimeout(resolve,1800);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState==='complete'){clearTimeout(timer);resolve();}})});
      const res=await fetch('/api/live/'+cid+'/offer?profile='+(focused?'main':'sub'),{method:'POST',headers:{'Content-Type':'application/sdp'},body:pc.localDescription.sdp});
+     if(epoch!==liveEpoch||!video.isConnected){pc.close();break;}
      if(!res.ok)throw Error('WebRTC offer failed');
-     const sdp=await res.text();await pc.setRemoteDescription({type:'answer',sdp});
+     const sdp=await res.text();if(epoch!==liveEpoch||!video.isConnected){pc.close();break;}await pc.setRemoteDescription({type:'answer',sdp});
    }catch(e){pc.close();video.title='Live stream unavailable. Check H.264 camera profile, relay and network.';}
  }
 }
