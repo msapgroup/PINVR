@@ -953,7 +953,7 @@ def download_clip(cid:int,filename:str,u=Depends(require_user)):
     if not re.fullmatch(r'\d{8}-\d{6}\.(mp4|mkv)',filename):raise HTTPException(400,'Invalid clip name')
     if not is_recording_mounted():raise HTTPException(503,'Recording drive unavailable')
     dest=RECORDINGS/str(cid)/filename
-    if not dest.is_file():raise HTTPException(404,'Clip not found')
+    if dest.is_symlink() or not dest.is_file():raise HTTPException(404,'Clip not found')
     return FileResponse(dest,media_type='video/mp4' if dest.suffix=='.mp4' else 'video/x-matroska',filename=filename,content_disposition_type='inline' if dest.suffix=='.mp4' else 'attachment')
 
 
