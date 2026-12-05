@@ -108,7 +108,7 @@ def test_fresh_install_password_consumed_and_database_permissions(monkeypatch, t
     monkeypatch.setattr(main, 'DATA', tmp_path)
     monkeypatch.setattr(main, 'DB', tmp_path / 'pinvr.db')
     first_password = tmp_path / '.initial-admin-password'
-    first_password.write_text('OneTimeUniqueTestPassword2026!\\n')
+    first_password.write_text('OneTimeUniqueTestPassword2026!' + chr(10))
     with TestClient(main.app) as client:
         assert client.post('/api/login', json={
             'username': 'Admin', 'password': 'OneTimeUniqueTestPassword2026!'
