@@ -456,6 +456,8 @@ def reconcile():
                         RECORDER_HEALTH[cam['id']]='starting'
                     elif recording_health.recent_output(RECORDINGS,cam['id'],start):
                         RECORDER_HEALTH[cam['id']]='writing'
+                        RECORDER_FAILURES.pop(cam['id'], None)
+                        RECORDER_RETRY_AT.pop(cam['id'], None)
                     elif time.time()-start >= RECORDER_GRACE_SECONDS:
                         RECORDER_HEALTH[cam['id']]='stalled'
                         stop_recorder(cam['id'])
