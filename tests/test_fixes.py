@@ -109,3 +109,31 @@ def test_login_limiter_prunes_empty_caches_without_crashing(monkeypatch):
     assert main.LOGIN_ATTEMPTS[("ip","admin")]==[]
     main.LOGIN_ATTEMPTS.clear()
     main.LOGIN_CLIENT_ATTEMPTS.clear()
+
+
+def test_onvif_invalid_port_is_safe():
+    cam={"id":8,"host":"192.168.1.66","username":"operator","password":"secret","onvif_port":80}
+    try:
+        onvif_ptz._validate_endpoint("http://192.168.1.66:invalid/onvif/ptz",cam)
+        assert False,"Malformed ONVIF port should be rejected"
+    except onvif_ptz.CameraPTZError:
+        pass
+
+
+def test_clip_download_rejects_symlink(monkeypatch,tmp_path):
+    monkeypatch.setattr(main,"DATA",tmp_path)
+    monkeypatch.setattr(main,"DB",tmp_path/"pinvr.db")
+    root=tmp_path/"recordings"
+    root.mkdir()
+    monkeypatch.setattr(main,"RECORDINGS",root)
+    monkeypatch.setattr(main,"is_recording_mounted",lambda:True)
+    camdir=root/"1"
+    camdir.mkdir()
+    outside=tmp_path/"private-data.mp4"
+    outside.write_bytes(b"do-not-expose")
+    (camdir/"20260101-010000.mp4").symlink_to(outside)
+    with TestClient(main.app) as client:
+        assert client.post("/api/login",json={"username":"Admin","password":"raspberry"}).status_code==200
+        res=client.get("/api/clips/1/20260101-010000.mp4")
+        assert res.status_code==404
+        assert b"do-not-expose" not in res.content
