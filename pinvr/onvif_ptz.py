@@ -51,9 +51,13 @@ def endpoint_for_camera(camera):
 def _validate_endpoint(url, camera):
     parsed = urlsplit(url)
     saved = camera["host"].rsplit(':', 1)[0] if ':' in camera["host"] else camera["host"]
+    try:
+        port=parsed.port
+    except ValueError:
+        raise CameraPTZError("Invalid camera ONVIF service port") from None
     if parsed.scheme != "http" or (parsed.hostname or "").casefold() != saved.casefold():
         raise CameraPTZError("Camera returned an unsafe ONVIF service address")
-    if parsed.username or parsed.password or parsed.fragment or (parsed.port is not None and parsed.port < 1):
+    if parsed.username or parsed.password or parsed.fragment or (port is not None and port < 1):
         raise CameraPTZError("Invalid camera ONVIF service address")
     return url
 
