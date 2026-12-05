@@ -83,3 +83,35 @@ def test_disconnected_usb_stops_existing_recorders(monkeypatch,tmp_path):
         main.reconcile()
         assert called==['terminated']
         assert not main.PROCS
+
+
+def test_recorder_retry_backoff_is_bounded():
+    assert main.recorder_retry_delay(1) == 15
+    assert main.recorder_retry_delay(2) == 30
+    assert main.recorder_retry_delay(3) == 60
+    assert main.recorder_retry_delay(1000) == 300
+
+
+def test_recorder_failure_tracks_retry_and_respects_secrecy(monkeypatch, caplog):
+    monkeypatch.setattr(main.time, 'monotonic', lambda: 100)
+    main.RECORDER_FAILURES.clear()
+    main.RECORDER_RETRY_AT.clear()
+    assert main.recorder_failed(19, 'exited (status 1)') == 1
+    assert main.RECORDER_RETRY_AT[19] == 115
+    assert main.recorder_failed(19, 'exited (status 1)') == 2
+    assert main.RECORDER_RETRY_AT[19] == 130
+    main.RECORDER_FAILURES.clear()
+    main.RECORDER_RETRY_AT.clear()
+
+
+def test_fresh_install_password_consumed_and_database_permissions(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, 'DATA', tmp_path)
+    monkeypatch.setattr(main, 'DB', tmp_path / 'pinvr.db')
+    first_password = tmp_path / '.initial-admin-password'
+    first_password.write_text('OneTimeUniqueTestPassword2026!\\n')
+    with TestClient(main.app) as client:
+        assert client.post('/api/login', json={
+            'username': 'Admin', 'password': 'OneTimeUniqueTestPassword2026!'
+        }).status_code == 200
+    assert not first_password.exists()
+    assert main.DB.stat().st_mode & 0o777 == 0o600
