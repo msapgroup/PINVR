@@ -14,7 +14,8 @@ print(secrets.token_urlsafe(24))
 PY
   chown pinvr:pinvr /var/lib/pinvr/.initial-admin-password
   chmod 600 /var/lib/pinvr/.initial-admin-password
-  echo 'Initial Admin password was generated. Read it now with: sudo cat /var/lib/pinvr/.initial-admin-password'
+  echo 'Initial Admin password (save it before continuing):'
+  cat /var/lib/pinvr/.initial-admin-password
 fi
 install -d -m 755 /opt/pinvr /opt/pinvr/bin
 # Pin and verify the official go2rtc ARM64 release.
