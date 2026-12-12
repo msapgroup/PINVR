@@ -37,7 +37,7 @@ jobs:
       - name: Upload PiNVR ZIP
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: PiNVR-Source-ZIP
           path: PiNVR-Source.zip
-          retention-days: 30
           if-no-files-found: error
